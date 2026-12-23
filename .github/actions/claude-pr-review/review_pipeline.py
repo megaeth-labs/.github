@@ -2299,10 +2299,10 @@ def compile_review(
 
 
     question_state = manifest.setdefault("questions", {})
-    open_question_ids = {
+    known_question_ids = {
         item_id
         for item_id, item in question_state.items()
-        if isinstance(item, dict) and item.get("status") == "open"
+        if isinstance(item, dict)
     }
     returned_question_ids = [
         str(item.get("question_id") or "")
@@ -2314,11 +2314,13 @@ def compile_review(
             "prior_questions contains duplicate question IDs",
             code="PRIOR_QUESTION_INVALID",
         )
-    unknown_questions = sorted(set(returned_question_ids) - open_question_ids)
+    unknown_questions = sorted(
+        set(returned_question_ids) - known_question_ids
+    )
     if unknown_questions:
         raise PipelineError(
-            "prior_questions references questions that are not open "
-            f"(unknown={unknown_questions})",
+            "prior_questions references questions that are not in the "
+            f"manifest (unknown={unknown_questions})",
             code="PRIOR_QUESTION_INVALID",
         )
     for disposition in model_output["prior_questions"]:
@@ -2328,13 +2330,35 @@ def compile_review(
                 code="PRIOR_QUESTION_INVALID",
             )
         item_id = str(disposition.get("question_id") or "")
-        item = question_state[item_id]
+        item = question_state.get(item_id)
+        if not isinstance(item, dict):
+            raise PipelineError(
+                f"prior_questions references unknown ID: {item_id}",
+                code="PRIOR_QUESTION_INVALID",
+            )
         status = disposition.get("disposition")
         if status not in QUESTION_DISPOSITIONS:
             raise PipelineError(
                 f"prior_questions has invalid disposition for {item_id}",
                 code="PRIOR_QUESTION_INVALID",
             )
+        if item.get("status") != "open":
+            # A question already carrying a non-open status (`answered` or
+            # `withdrawn`) was closed in an earlier round and stays in the
+            # manifest only as context so the model does not re-ask it.
+            # Ignore any echoed disposition so we never overwrite its closure
+            # metadata or reopen a closed question.
+            prior_status = item.get("status")
+            trace.append(
+                f"prior question {item_id}: ignored '{status}' disposition — "
+                f"already {prior_status}"
+            )
+            print(
+                f"ignoring {status} disposition for {item_id}: already "
+                f"{prior_status}",
+                file=sys.stderr,
+            )
+            continue
         item["status"] = status
         item["last_checked_sha"] = head
         trace.append(
