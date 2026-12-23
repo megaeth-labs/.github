@@ -2168,8 +2168,130 @@ class ReviewPipelineTests(unittest.TestCase):
             }
         ]
 
-        with self.assertRaisesRegex(pipeline.PipelineError, "not open"):
+        with self.assertRaisesRegex(
+            pipeline.PipelineError, "not in the manifest"
+        ) as exc:
             pipeline.compile_review(review_input(), output)
+        self.assertEqual(exc.exception.code, "PRIOR_QUESTION_INVALID")
+
+    def test_duplicate_prior_question_fails_loudly(self):
+        value = review_input()
+        value["manifest"]["questions"]["Q-open"] = {
+            "question_id": "Q-open",
+            "status": "open",
+            "question": "Is this cache bounded?",
+            "confidence": "medium",
+        }
+        output = clean_output()
+        output["prior_questions"] = [
+            {
+                "question_id": "Q-open",
+                "disposition": "open",
+                "reason": "Still waiting.",
+            },
+            {
+                "question_id": "Q-open",
+                "disposition": "answered",
+                "reason": "Duplicate entry.",
+            },
+        ]
+
+        with self.assertRaisesRegex(
+            pipeline.PipelineError, "duplicate"
+        ) as exc:
+            pipeline.compile_review(value, output)
+        self.assertEqual(exc.exception.code, "PRIOR_QUESTION_INVALID")
+
+    def test_disposition_for_already_answered_question_is_ignored(self):
+        value = review_input()
+        value["manifest"]["questions"]["Q-closed"] = {
+            "question_id": "Q-closed",
+            "status": "answered",
+            "question": "Was this intentional?",
+            "confidence": "medium",
+            "review_id": 42,
+            "asked_sha": "a" * 40,
+            "last_checked_sha": "a" * 40,
+            "closed_sha": "a" * 40,
+            "disposition_reason": "Answered in round 1.",
+            "annotation": "applied",
+        }
+        value["manifest"]["questions"]["Q-open"] = {
+            "question_id": "Q-open",
+            "status": "open",
+            "question": "Does the caller retry?",
+            "confidence": "medium",
+            "review_id": 43,
+            "asked_sha": "a" * 40,
+            "last_checked_sha": "a" * 40,
+            "closed_sha": None,
+            "disposition_reason": None,
+            "annotation": "none",
+        }
+        output = clean_output()
+        output["prior_questions"] = [
+            {
+                "question_id": "Q-closed",
+                "disposition": "answered",
+                "reason": "Echoed by retry.",
+            },
+            {
+                "question_id": "Q-open",
+                "disposition": "open",
+                "reason": "No reply yet.",
+            },
+        ]
+
+        payload = pipeline.compile_review(value, output)
+
+        closed = payload["manifest"]["questions"]["Q-closed"]
+        self.assertEqual(closed["status"], "answered")
+        self.assertEqual(closed["closed_sha"], "a" * 40)
+        self.assertEqual(closed["last_checked_sha"], "a" * 40)
+        self.assertEqual(closed["disposition_reason"], "Answered in round 1.")
+        self.assertEqual(closed["annotation"], "applied")
+        self.assertEqual(payload["question_annotations"], [])
+        self.assertEqual(
+            payload["manifest"]["questions"]["Q-open"]["status"], "open"
+        )
+        self.assertTrue(
+            any(
+                "Q-closed" in line and "ignored" in line
+                for line in payload["trace"]
+            )
+        )
+
+    def test_open_disposition_cannot_reopen_closed_question(self):
+        value = review_input()
+        value["manifest"]["questions"]["Q-closed"] = {
+            "question_id": "Q-closed",
+            "status": "answered",
+            "question": "Was this intentional?",
+            "confidence": "medium",
+            "review_id": None,
+            "asked_sha": "a" * 40,
+            "last_checked_sha": "a" * 40,
+            "closed_sha": "a" * 40,
+            "disposition_reason": "Maintainer confirmed.",
+            "annotation": "unavailable",
+        }
+        output = clean_output()
+        output["prior_questions"] = [
+            {
+                "question_id": "Q-closed",
+                "disposition": "open",
+                "reason": "Looks unanswered.",
+            }
+        ]
+
+        payload = pipeline.compile_review(value, output)
+
+        closed = payload["manifest"]["questions"]["Q-closed"]
+        self.assertEqual(closed["status"], "answered")
+        self.assertEqual(closed["closed_sha"], "a" * 40)
+        self.assertEqual(closed["last_checked_sha"], "a" * 40)
+        self.assertEqual(closed["disposition_reason"], "Maintainer confirmed.")
+        self.assertEqual(closed["annotation"], "unavailable")
 
     def test_missing_prior_questions_leaves_them_open(self):
         value = review_input()
