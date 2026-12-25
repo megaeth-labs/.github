@@ -59,6 +59,16 @@ jobs:
             -p 'test_*.py' \
             -v
 
+      - name: Test release-upload-artifact
+        env:
+          PYTHONDONTWRITEBYTECODE: "1"
+        run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet pyyaml
+          python3 -m unittest discover \
+            -s .github/actions/release-upload-artifact \
+            -p 'test_*.py' \
+            -v
+
       - name: Lint workflow templates for App token usage
         run: python3 .github/scripts/app_token_lint.py --repo my-repo workflow-templates/
 

@@ -52,6 +52,7 @@ Family: [Release pipeline](../RELEASE.md).
 - `kind must be artifact-registry or gcs, got`
 - `gcloud is not on this runner`
 - `gcloud is not authenticated — run google-github-actions/auth before this step`
+- `invalid path ($DEST_PATH): must not contain ..`
 - `$uri already exists with a DIFFERENT file (sha256 $have vs $SHA); versions are immutable — refusing`
 - `$uri already exists with a DIFFERENT file (sha256 $have vs $SHA) — refusing to overwrite a published artifact`
 <!-- /generated -->
