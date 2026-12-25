@@ -140,9 +140,15 @@ runs:
           rel="${DEST_PATH:+${DEST_PATH%/}/}$name"
           uri="https://${LOCATION}-generic.pkg.dev/${PROJECT}/${REPOSITORY}/${PACKAGE}/${VERSION}/${rel}"
           # Does this exact file already exist under the version? Compare bytes, not names.
+          # Generic file names are .../files/<pkg>:<ver>:<rel>, escaping /, +, ^ as %2F, %2B, %5E.
+          file_id="${PACKAGE}:${VERSION}:${rel}"
+          file_id="${file_id//\//%2F}"
+          file_id="${file_id//+/%2B}"
+          file_id="${file_id//^/%5E}"
+          target="projects/${PROJECT}/locations/${LOCATION}/repositories/${REPOSITORY}/files/${file_id}"
           existing="$(gcloud artifacts files list --project="$PROJECT" --location="$LOCATION" \
             --repository="$REPOSITORY" --package="$PACKAGE" --version="$VERSION" \
-            --format='value(name)' 2>/dev/null | grep -F "/${rel//\//%2F}" || true)"
+            --format='value(name)' 2>/dev/null | grep -Fx -- "$target" || true)"
           if [[ -n "$existing" ]]; then
             tmp="$(mktemp -d)"
             gcloud artifacts generic download --project="$PROJECT" --location="$LOCATION" \
