@@ -134,10 +134,24 @@ runs:
         OBJECT: ${{ inputs.object }}
       run: |
         set -euo pipefail
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
         name="$(basename "$FILE")"
         VERSION="${VERSION#v}"
         if [[ "$KIND" == "artifact-registry" ]]; then
-          rel="${DEST_PATH:+${DEST_PATH%/}/}$name"
+          norm_path=""
+          rest="$DEST_PATH"
+          while [[ -n "$rest" ]]; do
+            part="${rest%%/*}"
+            [[ "$rest" == */* ]] && rest="${rest#*/}" || rest=""
+            case "$part" in
+              ""|".") continue ;;
+              "..") echo "::error::invalid path ($DEST_PATH): must not contain .."; exit 1 ;;
+              *) norm_path="${norm_path:+${norm_path}/}$part" ;;
+            esac
+          done
+          DEST_PATH="$norm_path"
+          rel="${DEST_PATH:+${DEST_PATH}/}$name"
           uri="https://${LOCATION}-generic.pkg.dev/${PROJECT}/${REPOSITORY}/${PACKAGE}/${VERSION}/${rel}"
           # Does this exact file already exist under the version? Compare bytes, not names.
           # Generic file names are .../files/<pkg>:<ver>:<rel>, escaping /, +, ^ as %2F, %2B, %5E.
@@ -146,15 +160,23 @@ runs:
           file_id="${file_id//+/%2B}"
           file_id="${file_id//^/%5E}"
           target="projects/${PROJECT}/locations/${LOCATION}/repositories/${REPOSITORY}/files/${file_id}"
-          existing="$(gcloud artifacts files list --project="$PROJECT" --location="$LOCATION" \
+          existing=""
+          if gcloud artifacts files list --project="$PROJECT" --location="$LOCATION" \
             --repository="$REPOSITORY" --package="$PACKAGE" --version="$VERSION" \
-            --format='value(name)' 2>/dev/null | grep -Fx -- "$target" || true)"
+            --format='value(name)' >"$tmp/list.out" 2>"$tmp/list.err"; then
+            rc=0
+            existing="$(grep -Fx -- "$target" "$tmp/list.out")" || rc=$?
+            if (( rc > 1 )); then exit "$rc"; fi
+          elif ! grep -Eq 'NOT_FOUND|Not Found:|was not found|HTTPError 404' "$tmp/list.err"; then
+            cat "$tmp/list.err" >&2
+            exit 1
+          fi
           if [[ -n "$existing" ]]; then
-            tmp="$(mktemp -d)"
+            mkdir -p "$tmp/dl"
             gcloud artifacts generic download --project="$PROJECT" --location="$LOCATION" \
               --repository="$REPOSITORY" --package="$PACKAGE" --version="$VERSION" \
-              --name="$rel" --destination="$tmp" >/dev/null 2>&1
-            have="$(sha256sum "$tmp/$name" | cut -d' ' -f1)"
+              --name="$rel" --destination="$tmp/dl" >/dev/null
+            have="$(sha256sum "$tmp/dl/$name" | cut -d' ' -f1)"
             if [[ "$have" == "$SHA" ]]; then
               echo "::notice::$uri already holds an identical file (sha256 $SHA) — nothing to do"
               { echo "uri=$uri"; echo "status=exists"; } >> "$GITHUB_OUTPUT"; exit 0
@@ -172,9 +194,9 @@ runs:
         else
           uri="gs://${BUCKET}/${OBJECT}"
           if gcloud storage ls "$uri" >/dev/null 2>&1; then
-            tmp="$(mktemp -d)"
-            gcloud storage cp "$uri" "$tmp/$name" >/dev/null 2>&1
-            have="$(sha256sum "$tmp/$name" | cut -d' ' -f1)"
+            mkdir -p "$tmp/dl"
+            gcloud storage cp "$uri" "$tmp/dl/$name" >/dev/null
+            have="$(sha256sum "$tmp/dl/$name" | cut -d' ' -f1)"
             if [[ "$have" == "$SHA" ]]; then
               echo "::notice::$uri already holds an identical file (sha256 $SHA) — nothing to do"
               { echo "uri=$uri"; echo "status=exists"; } >> "$GITHUB_OUTPUT"; exit 0

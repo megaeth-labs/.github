@@ -63,6 +63,7 @@ jobs:
         env:
           PYTHONDONTWRITEBYTECODE: "1"
         run: |
+          python3 -c 'import yaml' 2>/dev/null || python3 -m pip install --quiet pyyaml
           python3 -m unittest discover \
             -s .github/actions/release-upload-artifact \
             -p 'test_*.py' \
